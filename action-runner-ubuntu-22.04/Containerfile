@@ -1,11 +1,12 @@
 FROM ubuntu:22.04
 
 ARG TARGETPLATFORM
-ARG RUNNER_VERSION="2.333.1"
+ARG RUNNER_VERSION="2.339.0"
 ARG RUNNER_CONTAINER_HOOKS_VERSION=0.2.0
 # Docker and Docker Compose arguments
 ARG CHANNEL=stable
-ARG DOCKER_VERSION=20.10.21
+ARG DOCKER_VERSION=29.10.1
+ARG BUILDX_VERSION=0.39.1
 ARG DOCKER_COMPOSE_VERSION=v2.12.2
 ARG DUMB_INIT_VERSION=1.2.5
 ARG RUNNER_USER_UID=1001
@@ -37,6 +38,7 @@ RUN apt-get update -y \
 		iproute2 \
 		iputils-ping \
 		jq \
+		libatomic1 \
 		libc++-dev \
 		libtool \
 		libyaml-dev \
@@ -89,6 +91,10 @@ RUN export ARCH=$(echo ${TARGETPLATFORM} | cut -d / -f2) \
 	&& tar xzf ./runner.tar.gz \
 	&& rm runner.tar.gz \
 	&& ./bin/installdependencies.sh \
+	# ARC scale sets launch run.sh directly and seed DinD from /home/runner/externals.
+	# Keep the legacy asset layout without adding a second copy of the runner.
+	&& cp -al . /home/runner/ \
+	&& chown -R runner:docker /home/runner \
 	&& mv ./externals ./externalstmp \
 	# libyaml-dev is required for ruby/setup-ruby action.
 	# It is installed after installdependencies.sh and before removing /var/lib/apt/lists
@@ -116,6 +122,11 @@ RUN set -vx; \
 	&& rm -rf docker docker.tgz
 
 RUN export ARCH=$(echo ${TARGETPLATFORM} | cut -d / -f2) \
+	&& install -d /usr/local/lib/docker/cli-plugins \
+	&& curl -fLo /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-${ARCH} \
+	&& chmod 755 /usr/local/lib/docker/cli-plugins/docker-buildx
+
+RUN export ARCH=$(echo ${TARGETPLATFORM} | cut -d / -f2) \
 	&& if [ "$ARCH" = "arm64" ]; then export ARCH=aarch64 ; fi \
 	&& if [ "$ARCH" = "amd64" ] || [ "$ARCH" = "i386" ]; then export ARCH=x86_64 ; fi \
 	&& curl -fLo /usr/bin/docker-compose https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/docker-compose-linux-${ARCH} \
@@ -137,6 +148,7 @@ ENV ImageOS=ubuntu22
 RUN echo "PATH=${PATH}" > /etc/environment \
 	&& echo "ImageOS=${ImageOS}" >> /etc/environment
 
+WORKDIR /home/runner
 USER runner
 
 ENTRYPOINT ["/bin/bash", "-c"]
